@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, useReducedMotion, useScroll, useSpring, useTransform } from 'motion/react';
 import {
+  ArrowRight,
   BarChart3,
   GraduationCap,
   Layers,
@@ -11,7 +12,15 @@ import {
 } from 'lucide-react';
 import { ThemeToggle } from '@/components/layout/ThemeToggle';
 import { Footer } from '@/components/layout/Footer';
-import { Card, CountUp, StatusBadge } from '@/components/ui';
+import {
+  Card,
+  CountUp,
+  EmptyState,
+  ErrorState,
+  Skeleton,
+  StatusBadge,
+} from '@/components/ui';
+import { useBatchesQuery, useStudentsQuery } from '@/hooks/useBatchesAndStudents';
 import {
   buttonInteraction,
   dividerGrow,
@@ -24,19 +33,38 @@ import {
   underlineDraw,
   VIEWPORT_ONCE,
 } from '@/lib/motion';
-import { cn } from '@/lib/utils';
+import type { Batch } from '@/lib/types';
+import { cn, getErrorMessage, normalizeBatchStatus, safeText } from '@/lib/utils';
 
-const SAMPLE_STATS = [
-  { label: 'Total batches', value: 6, accent: false },
-  { label: 'Active batches', value: 3, accent: true },
-  { label: 'Total students', value: 84, accent: false },
-] as const;
+const LIVE_REFRESH_MS = 30_000;
 
-const SAMPLE_BATCHES = [
-  { name: 'Java Full Stack', trainer: 'Trainer A', status: 'Active' },
-  { name: 'Python Basics', trainer: 'Trainer B', status: 'Upcoming' },
-  { name: 'Web Design', trainer: 'Trainer C', status: 'Completed' },
-] as const;
+function selectPreviewBatches(batches: readonly Batch[]): Batch[] {
+  const chosen: Batch[] = [];
+  const usedIds = new Set<string>();
+
+  for (const preferred of ['Active', 'Upcoming', 'Completed'] as const) {
+    const match = batches.find(
+      (batch) =>
+        batch.id &&
+        !usedIds.has(batch.id) &&
+        normalizeBatchStatus(batch.status) === preferred,
+    );
+    if (match && match.id) {
+      chosen.push(match);
+      usedIds.add(match.id);
+    }
+  }
+
+  for (const batch of batches) {
+    if (chosen.length >= 3) break;
+    if (batch.id && !usedIds.has(batch.id)) {
+      chosen.push(batch);
+      usedIds.add(batch.id);
+    }
+  }
+
+  return chosen;
+}
 
 const FEATURES = [
   {
@@ -85,6 +113,46 @@ export function HomePage() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const heroRef = useRef<HTMLElement>(null);
   const shouldReduceMotion = useReducedMotion();
+
+  // Live institute data, refreshed automatically every 30s and on tab focus
+  const batchesQuery = useBatchesQuery({
+    refetchInterval: LIVE_REFRESH_MS,
+    refetchOnWindowFocus: true,
+  });
+  const studentsQuery = useStudentsQuery({
+    refetchInterval: LIVE_REFRESH_MS,
+    refetchOnWindowFocus: true,
+  });
+
+  const liveStats = useMemo(() => {
+    const batches = batchesQuery.data ?? [];
+    const students = studentsQuery.data ?? [];
+    const activeBatches = batches.filter(
+      (batch) => normalizeBatchStatus(batch.status) === 'Active',
+    ).length;
+
+    return [
+      { label: 'Total batches', value: batches.length, to: '/batches', accent: false },
+      { label: 'Active batches', value: activeBatches, to: '/batches?status=Active', accent: true },
+      { label: 'Total students', value: students.length, to: '/students', accent: false },
+    ];
+  }, [batchesQuery.data, studentsQuery.data]);
+
+  const previewBatches = useMemo(
+    () => selectPreviewBatches(batchesQuery.data ?? []),
+    [batchesQuery.data],
+  );
+
+  const isPreviewLoading = batchesQuery.isLoading || studentsQuery.isLoading;
+  const isPreviewError = batchesQuery.isError || studentsQuery.isError;
+  const previewErrorMessage = batchesQuery.isError
+    ? getErrorMessage(batchesQuery.error)
+    : getErrorMessage(studentsQuery.error);
+
+  const handleRetryPreview = () => {
+    if (batchesQuery.isError) batchesQuery.refetch();
+    if (studentsQuery.isError) studentsQuery.refetch();
+  };
 
   // Thin top scroll progress bar (useScroll + useSpring), disabled on reduced motion
   const { scrollYProgress } = useScroll();
@@ -356,9 +424,9 @@ export function HomePage() {
           </div>
         </section>
 
-        {/* Static Dashboard Preview (No API calls) */}
+        {/* Live Dashboard Preview (auto-refreshes every 30s, every item clickable) */}
         <section
-          aria-label="Dashboard preview with sample data"
+          aria-label="Live dashboard overview"
           className="px-4 pb-16 sm:px-6 sm:pb-20 lg:px-10 lg:pb-24 xl:px-12"
         >
           <motion.div
@@ -370,66 +438,130 @@ export function HomePage() {
           >
             <Card className="overflow-hidden border-border-strong/80 p-5 sm:p-7 lg:p-8">
               <div className="mb-5 flex items-center justify-between gap-3">
-                <span className="text-sm font-semibold tracking-tight text-ink sm:text-base">
-                  Dashboard
-                </span>
-                <span className="inline-flex items-center rounded-badge border border-border bg-surface-subtle px-2.5 py-0.5 text-xs font-medium text-ink-muted">
-                  Sample data
+                <Link
+                  to="/dashboard"
+                  className="inline-flex min-h-touch items-center gap-1.5 rounded-control pr-2 text-sm font-semibold tracking-tight text-ink transition-colors duration-fast hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:text-base"
+                >
+                  <span>Dashboard</span>
+                  <ArrowRight className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                </Link>
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-badge border px-2.5 py-0.5 text-xs font-medium',
+                    isPreviewError
+                      ? 'border-status-danger-border bg-status-danger-bg text-status-danger-text'
+                      : isPreviewLoading
+                        ? 'border-border bg-surface-subtle text-ink-muted'
+                        : 'border-status-active-border bg-status-active-bg text-status-active-text',
+                  )}
+                >
+                  {!isPreviewError && !isPreviewLoading ? (
+                    <span
+                      aria-hidden="true"
+                      className="h-1.5 w-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400"
+                    />
+                  ) : null}
+                  {isPreviewError ? 'Offline' : isPreviewLoading ? 'Loading' : 'Live data'}
                 </span>
               </div>
 
-              {/* 3 Sample Stat Cards (counts animate from 0 once) */}
-              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3 lg:gap-5">
-                {SAMPLE_STATS.map((stat) => (
-                  <div
-                    key={stat.label}
-                    className={cn(
-                      'relative overflow-hidden rounded-card border bg-surface-subtle/50 p-4 sm:p-5 lg:p-6',
-                      stat.accent ? 'border-accent/35' : 'border-border',
-                    )}
-                  >
-                    {stat.accent ? (
-                      <span
-                        aria-hidden="true"
-                        className="absolute inset-x-0 top-0 h-[2px] bg-accent/80"
-                      />
-                    ) : null}
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
-                      {stat.label}
-                    </p>
-                    <p className="mt-2 text-2xl font-bold tracking-[-0.02em] text-ink tabular-nums sm:text-3xl lg:text-4xl">
-                      <CountUp value={stat.value} onceKey={`home-stat-${stat.label}`} />
-                    </p>
+              {isPreviewLoading ? (
+                <div className="space-y-5" aria-busy="true" aria-label="Loading live dashboard data">
+                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3 lg:gap-5">
+                    <Skeleton className="h-24 rounded-card sm:h-28" />
+                    <Skeleton className="h-24 rounded-card sm:h-28" />
+                    <Skeleton className="h-24 rounded-card sm:h-28" />
                   </div>
-                ))}
-              </div>
+                  <Skeleton className="h-40 rounded-card" />
+                </div>
+              ) : isPreviewError ? (
+                <ErrorState
+                  title="Could not load live data"
+                  message={previewErrorMessage}
+                  onRetry={handleRetryPreview}
+                  retrying={batchesQuery.isFetching || studentsQuery.isFetching}
+                />
+              ) : (
+                <>
+                  {/* 3 Clickable Live Stat Cards */}
+                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3 lg:gap-5">
+                    {liveStats.map((stat) => (
+                      <Link
+                        key={stat.label}
+                        to={stat.to}
+                        className={cn(
+                          'group relative block overflow-hidden rounded-card border bg-surface-subtle/50 p-4 transition-colors duration-fast hover:border-accent/50 hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:p-5 lg:p-6',
+                          stat.accent ? 'border-accent/35' : 'border-border',
+                        )}
+                      >
+                        {stat.accent ? (
+                          <span
+                            aria-hidden="true"
+                            className="absolute inset-x-0 top-0 h-[2px] bg-accent/80"
+                          />
+                        ) : null}
+                        <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-muted group-hover:text-ink-secondary">
+                          {stat.label}
+                        </p>
+                        <p className="mt-2 text-2xl font-bold tracking-[-0.02em] text-ink tabular-nums sm:text-3xl lg:text-4xl">
+                          <CountUp value={stat.value} onceKey={`home-live-${stat.label}`} />
+                        </p>
+                      </Link>
+                    ))}
+                  </div>
 
-              {/* 3 Sample Batch Rows: enter one by one when in view */}
-              <motion.ul
-                aria-label="Sample batches"
-                variants={stagger}
-                initial="hidden"
-                whileInView="visible"
-                viewport={VIEWPORT_ONCE}
-                className="mt-5 divide-y divide-border overflow-hidden rounded-card border border-border bg-surface lg:mt-6"
-              >
-                {SAMPLE_BATCHES.map((batch, index) => (
-                  <motion.li
-                    key={batch.name}
-                    custom={index}
-                    variants={rowFadeIn}
-                    className="flex flex-col gap-2 px-4 py-3.5 transition-colors duration-fast hover:bg-surface-hover sm:grid sm:grid-cols-[1.5fr_1fr_auto] sm:items-center sm:gap-4 sm:px-6 lg:py-4"
-                  >
-                    <span className="text-sm font-semibold text-ink sm:text-[15px]">
-                      {batch.name}
-                    </span>
-                    <span className="text-sm text-ink-muted">{batch.trainer}</span>
-                    <div className="sm:justify-self-end">
-                      <StatusBadge status={batch.status} />
+                  {/* Up to 3 Clickable Live Batch Rows */}
+                  {previewBatches.length === 0 ? (
+                    <div className="mt-5 rounded-card border border-border bg-surface">
+                      <EmptyState
+                        icon={<Layers className="h-6 w-6" />}
+                        title="No batches yet"
+                        description="Create your first batch in the dashboard to see it here."
+                        action={
+                          <Link
+                            to="/batches"
+                            className="inline-flex min-h-touch items-center justify-center rounded-control border border-accent/20 bg-accent px-4 text-sm font-semibold text-accent-foreground shadow-card transition-colors duration-fast hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                          >
+                            Go to batches
+                          </Link>
+                        }
+                      />
                     </div>
-                  </motion.li>
-                ))}
-              </motion.ul>
+                  ) : (
+                    <motion.ul
+                      aria-label="Live batches"
+                      variants={stagger}
+                      initial="hidden"
+                      whileInView="visible"
+                      viewport={VIEWPORT_ONCE}
+                      className="mt-5 divide-y divide-border overflow-hidden rounded-card border border-border bg-surface lg:mt-6"
+                    >
+                      {previewBatches.map((batch, index) => (
+                        <motion.li
+                          key={batch.id ?? `preview-batch-${index}`}
+                          custom={index}
+                          variants={rowFadeIn}
+                        >
+                          <Link
+                            to={`/batches/${encodeURIComponent(batch.id as string)}`}
+                            className="flex flex-col gap-2 px-4 py-3.5 transition-colors duration-fast hover:bg-surface-hover focus-visible:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent sm:grid sm:grid-cols-[1.5fr_1fr_auto] sm:items-center sm:gap-4 sm:px-6 lg:py-4"
+                          >
+                            <span className="text-sm font-semibold text-ink sm:text-[15px]">
+                              {safeText(batch.name, 'Unnamed batch')}
+                            </span>
+                            <span className="text-sm text-ink-muted">
+                              {safeText(batch.trainerName)}
+                            </span>
+                            <div className="sm:justify-self-end">
+                              <StatusBadge status={batch.status} />
+                            </div>
+                          </Link>
+                        </motion.li>
+                      ))}
+                    </motion.ul>
+                  )}
+                </>
+              )}
             </Card>
           </motion.div>
         </section>

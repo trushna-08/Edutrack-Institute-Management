@@ -4,17 +4,26 @@ import { api } from '@/lib/api';
 import { queryKeys } from '@/lib/queryKeys';
 import type { Batch, Student } from '@/lib/types';
 
-export function useBatchesQuery() {
+interface LiveQueryOptions {
+  refetchInterval?: number | false;
+  refetchOnWindowFocus?: boolean;
+}
+
+export function useBatchesQuery(options?: LiveQueryOptions) {
   return useQuery({
     queryKey: queryKeys.batches,
     queryFn: ({ signal }) => api.batches.list(signal),
+    refetchInterval: options?.refetchInterval,
+    refetchOnWindowFocus: options?.refetchOnWindowFocus,
   });
 }
 
-export function useStudentsQuery() {
+export function useStudentsQuery(options?: LiveQueryOptions) {
   return useQuery({
     queryKey: queryKeys.students,
     queryFn: ({ signal }) => api.students.list(signal),
+    refetchInterval: options?.refetchInterval,
+    refetchOnWindowFocus: options?.refetchOnWindowFocus,
   });
 }
 

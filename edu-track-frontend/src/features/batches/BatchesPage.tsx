@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { Layers, Plus, Search, X } from 'lucide-react';
 import { fadeOnly, SPRING } from '@/lib/motion';
@@ -43,11 +43,34 @@ const statusFilterOptions: { value: StatusFilter; label: string }[] = [
   { value: 'Unknown', label: 'Unknown' },
 ];
 
+const VALID_FILTERS: readonly StatusFilter[] = ['All', 'Active', 'Upcoming', 'Completed', 'Unknown'];
+
+function parseStatusParam(value: string | null): StatusFilter {
+  if (value && VALID_FILTERS.includes(value as StatusFilter)) {
+    return value as StatusFilter;
+  }
+  return 'All';
+}
+
 export function BatchesPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('All');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(() =>
+    parseStatusParam(searchParams.get('status')),
+  );
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+
+  const handleStatusChange = (next: StatusFilter) => {
+    setStatusFilter(next);
+    const updated = new URLSearchParams(searchParams);
+    if (next === 'All') {
+      updated.delete('status');
+    } else {
+      updated.set('status', next);
+    }
+    setSearchParams(updated, { replace: true });
+  };
 
   const batchesQuery = useBatchesQuery();
   const studentsQuery = useStudentsQuery();
@@ -165,7 +188,7 @@ export function BatchesPage() {
           <Select
             aria-label="Filter batches by status"
             value={statusFilter}
-            onChange={(event) => setStatusFilter(event.target.value as StatusFilter)}
+            onChange={(event) => handleStatusChange(event.target.value as StatusFilter)}
             options={statusFilterOptions}
             containerClassName="w-full sm:w-48 lg:w-56"
           />
@@ -176,7 +199,7 @@ export function BatchesPage() {
               size="sm"
               onClick={() => {
                 setSearch('');
-                setStatusFilter('All');
+                handleStatusChange('All');
               }}
               className="w-full sm:w-auto"
             >
